@@ -98,9 +98,86 @@ def rank(request: RankRequest):
         else:
             valid_records.append(cve)
 
+
+    model = get_model()
+    model_version = "v0"
+
+    if valid_records:
+        df = pd.DataFrame(valid_records)
+
+        if "cwe_ids" not in df.columns:
+            df["cwe_ids"] = ""
+
+        if model is not None:
+            p_critical, p_high = predict_proba(model, df)
+
+            ranked = rank_day(
+                df, p_critical, p_high, spec
+            )
+
+            model_version = "production"
+
+        else:
+            ranked = rank_v0(df, spec)
+            ranked["score"] = None
+
+        ranking = ranked.to_dict(orient="records")
+
+    else:
+        ranking = []
+
+        def publication_key(cve):
+            value = cve.get("published_at")
+
+            timestamp = pd.to_datetime(
+                value if isinstance(value, str) else None,
+                errors="coerce",
+                utc=True
+            )
+            if pd.isna(timestamp):
+                return pd.Timestamp.max.tz_localize("UTC")
+            
+            return timestamp
+
+    invalid_records.sort(key=publication_key)
+
+    invalid_ranking = []
+
+    for cve in invalid_records:
+        invalid_ranking.append({
+            "cve_id": cve["cve_id"],
+            "score": None,
+            "reasons": ["invalid record"]
+        })
+
+    priority_ids = {
+        cve["cve_id"]
+        for cve in valid_records
+        if is_never_wait(cve.get("cwe_ids"))
+    }
+
+    priority_ranking = []
+    normal_ranking = []
+
+    for record in ranking:
+        if record["cve_id"] in priority_ids:
+            priority_ranking.append(record)
+        else:
+            normal_ranking.append(record)
+
+    ranking = (
+        priority_ranking
+        + invalid_ranking
+        + normal_ranking
+    )
+
+    for position, record in enumerate(ranking, start=1):
+        record["rank"] = position
+        record["within_capacity"] = position <= request.capacity
+
     return {
         "day": request.day,
         "capacity": request.capacity,
-        "valid_records": valid_records,
-        "invalid_records": invalid_records
+        "model_version": model_version,
+        "ranking": ranking
     }
