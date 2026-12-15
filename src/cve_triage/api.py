@@ -27,7 +27,10 @@ mlflow.set_tracking_uri(
 )
 
 MODEL_URI = f"models:/{cfg['model']['name']}@production"
-
+class RankRequest(BaseModel):
+    day: date
+    capacity: int = cfg["capacity"]["k_per_day"]
+    cves: list[dict]
 
 def get_model():
     try:
@@ -49,4 +52,55 @@ def health():
     return {
         "status": "ok",
         "model_version": "production"
+    }
+    
+def is_invalid_record(cve):
+    cve_id = cve.get("cve_id")
+    description = cve.get("description")
+    published_at = cve.get("published_at")
+
+    if not isinstance(cve_id, str):
+        return True
+
+    if not re.fullmatch(r"CVE-\d{4}-\d{4,}", cve_id):
+        return True
+
+    if not isinstance(description, str) or not description.strip():
+        return True
+    
+    if not isinstance(published_at, str):
+        return True
+
+    if pd.isna(pd.to_datetime(
+        published_at, errors="coerce", utc=True
+    )):
+        return True
+
+    return False
+
+
+@app.post("/rank")
+def rank(request: RankRequest):
+
+    valid_records = []
+    invalid_records = []
+
+    for cve in request.cves:
+
+        if not cve.get("cve_id"):
+            raise HTTPException(
+                status_code=422,
+                detail="Missing cve_id"
+            )
+
+        if is_invalid_record(cve):
+            invalid_records.append(cve)
+        else:
+            valid_records.append(cve)
+
+    return {
+        "day": request.day,
+        "capacity": request.capacity,
+        "valid_records": valid_records,
+        "invalid_records": invalid_records
     }
