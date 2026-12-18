@@ -7,7 +7,6 @@ from cve_triage.served import join_served, report
 
 
 def stored(labels, spec):
-    """v0 rankings in the shape of ranked_cves rows."""
     parts = [rank_v0(d, spec).assign(day=day) for day, d in labels.groupby(day_key(labels, spec))]
     return pd.concat(parts)[["day", "cve_id", "rank"]].assign(model_version="m-1", fallback=False)
 

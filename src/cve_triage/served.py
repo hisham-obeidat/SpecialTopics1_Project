@@ -1,5 +1,3 @@
-"""Evaluate the rankings the service stored in PostgreSQL: python -m cve_triage.served
-Joins the latest stored ranking of each replay day with the labels and compares it with v0."""
 import argparse
 from pathlib import Path
 
@@ -12,7 +10,6 @@ from cve_triage.metrics import day_key, ranks_per_day, summarize
 from cve_triage.ranking import rank_v0
 from cve_triage.validate import validate_file
 
-# One request shares one created_at, so the newest created_at is the latest ranking.
 LATEST = """
     SELECT day, cve_id, rank, model_version, fallback FROM ranked_cves r
     WHERE created_at = (SELECT MAX(created_at) FROM ranked_cves WHERE day = r.day)
@@ -33,7 +30,6 @@ def load_served():
 
 
 def join_served(labels, served, spec):
-    """Add the stored rank to each labelled CVE. Every CVE must have exactly one."""
     id_col = spec["id"]
     left = labels.assign(day=day_key(labels, spec))
     served = served.rename(columns={"cve_id": id_col})
@@ -98,7 +94,7 @@ def report(df, spec, cfg):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser()
     parser.add_argument("--folder", type=Path, default=Path("data/replay_days"))
     parser.add_argument("--output", type=Path, default=Path("reports/served_report.md"))
     args = parser.parse_args()
