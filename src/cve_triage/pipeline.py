@@ -1,5 +1,5 @@
 """One command: python -m cve_triage.pipeline
-validate -> split -> train -> evaluate. Each step reads and writes files in artifacts/."""
+validate -> split -> build features -> train -> evaluate. Each step reads and writes files in artifacts/."""
 import argparse
 import json
 import os
@@ -9,11 +9,12 @@ from pathlib import Path
 import mlflow
 import mlflow.sklearn
 import pandas as pd
+from scipy import sparse
 
 from cve_triage.config import load_config, load_features
 from cve_triage.evaluate import evaluate, write_reports
 from cve_triage.split import remove_duplicates, time_split
-from cve_triage.train import load_model, save_model, train_model
+from cve_triage.train import fit_classifier, fit_features, load_model, save_model
 from cve_triage.validate import validate_file
 
 
@@ -36,9 +37,19 @@ def step_split(spec, cfg, out_dir):
     return info
 
 
-def step_train(spec, cfg, out_dir):
+def step_features(spec, cfg, out_dir):
     train = pd.read_pickle(out_dir / "train.pkl")
-    save_model(train_model(train, spec, cfg), out_dir / "model.joblib")
+    transformer, matrix = fit_features(train, spec, cfg)
+    save_model(transformer, out_dir / "transformer.joblib")
+    sparse.save_npz(out_dir / "train_features.npz", sparse.csr_matrix(matrix))
+    train[spec["label"]].to_pickle(out_dir / "train_labels.pkl")
+
+
+def step_train(cfg, out_dir):
+    transformer = load_model(out_dir / "transformer.joblib")
+    matrix = sparse.load_npz(out_dir / "train_features.npz")
+    labels = pd.read_pickle(out_dir / "train_labels.pkl")
+    save_model(fit_classifier(transformer, matrix, labels, cfg), out_dir / "model.joblib")
 
 
 def step_evaluate(spec, cfg, out_dir, reports_dir, on, n_dup):
@@ -85,7 +96,8 @@ def main(argv=None):
 
     step_validate(args.data or cfg["data"]["history"], spec, out_dir)
     info = step_split(spec, cfg, out_dir)
-    step_train(spec, cfg, out_dir)
+    step_features(spec, cfg, out_dir)
+    step_train(cfg, out_dir)
     metrics = step_evaluate(spec, cfg, out_dir, reports_dir, args.eval_on, info["n_test_duplicates_removed"])
     print(json.dumps({"model": metrics["model"]["critical_capture_at_k"]["overall"],
                       "v0": metrics["v0"]["critical_capture_at_k"]["overall"]}))

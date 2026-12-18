@@ -39,10 +39,16 @@ If the model is unavailable, rules 1 and 2 still apply and the rest are ordered 
 
 Share of all Critical CVEs placed in the daily top 40 (Critical-capture@40):
 
-| Data | v0 (publication order) | Model |
-|---|---:|---:|
-| Test | 0.419 | 0.750 |
-| Replay | 0.343 | 0.639 |
+| Data | Assigner group | v0 (publication order) | Model |
+|---|---|---:|---:|
+| Test | Overall | 0.419 | 0.750 |
+| Test | top10 | 0.551 | 0.745 |
+| Test | other | 0.133 | 0.763 |
+| Replay | Overall | 0.343 | 0.639 |
+| Replay | top10 | 0.433 | 0.642 |
+| Replay | other | 0.218 | 0.634 |
+
+HC-capture@40 (High and Critical), overall: 0.413 on test (v0: 0.309) and 0.363 on replay (v0: 0.261).
 
 Full results: [offline evaluation](../reports/eval_report.md), [served evaluation](../reports/served_report.md).
 

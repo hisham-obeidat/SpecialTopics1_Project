@@ -104,6 +104,22 @@ def test_prediction_failure_and_input_filter(client, payload, monkeypatch):
     assert all(row["score"] is None for row in result["ranking"])
 
 
+def test_repeated_id_appears_once(client, payload):
+    first = payload["cves"][1]
+    payload["cves"].extend([dict(first, cwe_ids="CWE-78"), dict(first, description="")])
+    rows = client.post("/rank", json=payload).json()["ranking"]
+    assert len(rows) == 10
+    row = next(r for r in rows if r["cve_id"] == first["cve_id"])
+    assert row["reasons"] == ["never-wait CWE-78"] and row["score"] is not None
+
+
+@pytest.mark.parametrize("capacity", [None, "many"])
+def test_bad_capacity_uses_config(client, payload, capacity):
+    response = client.post("/rank", json=dict(payload, capacity=capacity))
+    assert response.status_code == 200
+    assert all(r["within_capacity"] for r in response.json()["ranking"])
+
+
 def test_required_fields(client, payload):
     for body in [{"day": payload["day"]}, {"cves": []}, dict(payload, cves=[{}])]:
         assert client.post("/rank", json=body).status_code == 422
@@ -114,7 +130,7 @@ def test_persist_response(monkeypatch, trained, payload, fallback):
     events = []
     monkeypatch.setenv("PGHOST", "db")
     monkeypatch.setattr(api.storage, "initialize", lambda: events.append("init"))
-    monkeypatch.setattr(api.storage, "save_ranking", events.append)
+    monkeypatch.setattr(api.storage, "save_ranking", lambda result, id_col: events.append(result))
     model = (None, "v0") if fallback else (trained, "cve-triage-7")
     monkeypatch.setattr(api, "load_production", lambda: model)
     with TestClient(api.app) as service:

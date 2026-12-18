@@ -6,8 +6,9 @@ RUN --mount=type=secret,id=ca,target=/etc/ssl/certs/ca-certificates.crt python -
 
 FROM dependencies AS service
 COPY src ./src
-RUN --mount=type=secret,id=ca,target=/etc/ssl/certs/ca-certificates.crt pip install --no-cache-dir --no-deps .
-COPY features.yaml config.yaml ./
+RUN --mount=type=secret,id=ca,target=/etc/ssl/certs/ca-certificates.crt pip wheel --no-cache-dir --no-deps --wheel-dir /dist . && \
+    pip install --no-cache-dir --no-deps /dist/*.whl
+COPY features.yaml config.yaml evaluate_served.py ./
 CMD ["python", "-m", "uvicorn", "cve_triage.api:app", "--host", "0.0.0.0", "--port", "8000"]
 
 FROM service AS batch

@@ -23,7 +23,7 @@ pip install -e ".[dev]"
 
 ## Run the pipeline (one command)
 
-validate → split → train → evaluate, then log to MLflow (`sqlite:///mlflow.db`) and register the model as `cve-triage`:
+validate → split → build features → train → evaluate, then log to MLflow (`sqlite:///mlflow.db`) and register the model as `cve-triage`:
 
 ```bash
 python -m cve_triage.pipeline --register
@@ -59,10 +59,14 @@ On Windows PowerShell, use `${PWD}` instead of `$(pwd)`. In Git Bash, prefix the
 
 | | v0 | Model |
 |---|---|---|
-| Critical-capture@K | 0.419 | 0.751 |
+| Critical-capture@K | 0.419 | 0.750 |
 | HC-capture@K | 0.309 | 0.413 |
 
 The model uses `C = 1.0`, chosen on the validation set. The targets in `config.yaml` were set from the validation set; see `docs/model_card.md`.
+
+## Documents
+
+[Final report](docs/report.md), [model card](docs/model_card.md), [Phase 1 evidence](docs/phase1-evidence.md), [Phase 2 evidence](docs/phase2-evidence.md)
 
 ## Phase 2 service
 
@@ -95,6 +99,12 @@ writes a new ranking in one transaction, including fallback responses. Rows
 from the same request share a PostgreSQL transaction timestamp. Running the
 API outside Compose without `PGHOST` disables database writes.
 
+Empty the table before the final replay. This deletes all stored rankings:
+
+```bash
+docker compose exec db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "TRUNCATE ranked_cves"'
+```
+
 ```bash
 python replay.py --folder data/replay_days
 docker compose exec db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT day, COUNT(*) FROM ranked_cves GROUP BY day ORDER BY day"'
@@ -105,7 +115,7 @@ After the replay, compare the stored rankings with the labels. This writes
 
 ```bash
 docker compose run --rm --no-deps -v "./data/replay_days:/replay:ro" -v "./reports:/app/reports" \
-  api python -m cve_triage.served --folder /replay
+  api python evaluate_served.py --folder /replay
 ```
 
 To test fallback, run `docker compose stop mlflow` and `docker compose restart api`.
