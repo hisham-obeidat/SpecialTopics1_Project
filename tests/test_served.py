@@ -1,0 +1,24 @@
+import pandas as pd
+import pytest
+
+from cve_triage.metrics import day_key
+from cve_triage.ranking import rank_v0
+from cve_triage.served import join_served, report
+
+
+def stored(labels, spec):
+    parts = [rank_v0(d, spec).assign(day=day) for day, d in labels.groupby(day_key(labels, spec))]
+    return pd.concat(parts)[["day", "cve_id", "rank"]].assign(model_version="m-1", fallback=False)
+
+
+def test_report_matches_v0_when_v0_was_served(sample, spec, cfg):
+    text = report(join_served(sample, stored(sample, spec), spec), spec, cfg)
+    overall = [line.split("|")[2:4] for line in text.splitlines() if line.startswith("| Overall")]
+    assert len(overall) == 2
+    assert all(v0 == served for v0, served in overall)
+    assert "Fallback days: 0" in text
+
+
+def test_join_rejects_missing_ranking(sample, spec):
+    with pytest.raises(SystemExit, match="1 CVEs do not match"):
+        join_served(sample, stored(sample, spec).iloc[1:], spec)

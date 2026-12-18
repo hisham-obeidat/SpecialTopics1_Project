@@ -2,6 +2,7 @@
 validate -> split -> train -> evaluate. Each step reads and writes files in artifacts/."""
 import argparse
 import json
+import os
 import subprocess
 from pathlib import Path
 
@@ -91,7 +92,7 @@ def main(argv=None):
 
     if args.no_mlflow:
         return metrics
-    mlflow.set_tracking_uri(cfg["mlflow"]["tracking_uri"])
+    mlflow.set_tracking_uri(os.getenv("MLFLOW_TRACKING_URI", cfg["mlflow"]["tracking_uri"]))
     mlflow.set_experiment(cfg["mlflow"]["experiment"])
     with mlflow.start_run():
         mlflow.set_tag("git_commit", git_commit())
@@ -106,10 +107,14 @@ def main(argv=None):
         mlflow.log_artifact(args.features)
         mlflow.log_artifact(args.config)
         mlflow.log_artifacts(str(reports_dir), artifact_path="reports")
-        mlflow.sklearn.log_model(
+        logged = mlflow.sklearn.log_model(
             load_model(out_dir / "model.joblib"), artifact_path="model",
             serialization_format=mlflow.sklearn.SERIALIZATION_FORMAT_CLOUDPICKLE,
             registered_model_name=cfg["model"]["name"] if args.register else None)
+        if args.register:
+            mlflow.MlflowClient().set_registered_model_alias(
+                cfg["model"]["name"], "production", logged.registered_model_version
+            )
     return metrics
 
 

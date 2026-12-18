@@ -11,6 +11,7 @@ import pandas as pd
 from fastapi import FastAPI, HTTPException, Request
 from pydantic import BaseModel
 
+from cve_triage import storage
 from cve_triage.config import feature_columns, load_config, load_features
 from cve_triage.ranking import never_wait_cwes, rank_day
 from cve_triage.train import predict_proba
@@ -25,12 +26,14 @@ def load_production():
     mlflow.set_tracking_uri(os.getenv("MLFLOW_TRACKING_URI", cfg["mlflow"]["tracking_uri"]))
     name = cfg["model"]["name"]
     version = mlflow.MlflowClient().get_model_version_by_alias(name, "production").version
-    # Pin the resolved version so an alias change cannot mislabel predictions.
     return mlflow.sklearn.load_model(f"models:/{name}/{version}"), f"{name}-{version}"
 
 
 @asynccontextmanager
 async def lifespan(app):
+    app.state.persist = bool(os.getenv("PGHOST"))
+    if app.state.persist:
+        storage.initialize()
     try:
         app.state.model, app.state.version = load_production()
     except Exception:
@@ -72,7 +75,6 @@ def partition(records):
         row.setdefault("cwe_ids", "")
         valid.append(row)
 
-    # Unknown publication times go last within the invalid group.
     invalid.sort(key=lambda pair: (pd.isna(pair[0]), pair[0], str(pair[1])))
     return pd.DataFrame(valid), invalid
 
@@ -110,5 +112,8 @@ def rank(payload: RankRequest, request: Request):
     ranking = urgent + broken + regular
     for position, item in enumerate(ranking, 1):
         item.update(rank=position, within_capacity=position <= payload.capacity)
-    return {"day": payload.day, "model_version": "v0" if fallback else state.version,
+    result = {"day": payload.day, "model_version": "v0" if fallback else state.version,
             "fallback": fallback, "ranking": ranking}
+    if state.persist:
+        storage.save_ranking(result)
+    return result

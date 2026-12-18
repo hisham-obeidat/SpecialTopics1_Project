@@ -1,0 +1,10 @@
+services:
+  api:
+    build:
+      secrets: [ca]
+  mlflow:
+    build:
+      secrets: [ca]
+secrets:
+  ca:
+    file: /etc/ssl/certs/ca-certificates.crt
