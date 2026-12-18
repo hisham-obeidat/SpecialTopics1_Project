@@ -42,13 +42,13 @@ Share of all Critical CVEs placed in the daily top 40 (Critical-capture@40):
 | Data | v0 (publication order) | Model |
 |---|---:|---:|
 | Test | 0.419 | 0.750 |
-| Replay | 0.343 | 0.641 |
+| Replay | 0.343 | 0.639 |
 
 Full results: [offline evaluation](../reports/eval_report.md), [served evaluation](../reports/served_report.md).
 
 ## Limitations
 
-- Critical-capture on the replay (0.641) is below the 0.70 target.
+- Critical-capture on the replay (0.639) is below the 0.70 target.
 - Training data holds only scored CVEs; unscored ones may look different.
 - Labels reflect publishers' scoring habits, which differ and may change.
 - Unusual wording, missing details or unseen products can reduce accuracy.

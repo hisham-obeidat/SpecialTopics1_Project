@@ -100,6 +100,14 @@ python replay.py --folder data/replay_days
 docker compose exec db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT day, COUNT(*) FROM ranked_cves GROUP BY day ORDER BY day"'
 ```
 
+After the replay, compare the stored rankings with the labels. This writes
+`reports/served_report.md`. In Git Bash, prefix the command with `MSYS_NO_PATHCONV=1`.
+
+```bash
+docker compose run --rm --no-deps -v "./data/replay_days:/replay:ro" -v "./reports:/app/reports" \
+  api python -m cve_triage.served --folder /replay
+```
+
 To test fallback, run `docker compose stop mlflow` and `docker compose restart api`.
 Check health for `fallback` and `v0`. Restore with `docker compose up -d --wait mlflow`
 and `docker compose restart api`. Use `docker compose down` to stop the stack
