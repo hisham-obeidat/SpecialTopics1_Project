@@ -1,3 +1,4 @@
+"""Compare the rankings the service stored with v0, using the replay labels."""
 import argparse
 from pathlib import Path
 
@@ -42,11 +43,18 @@ def join_served(labels, served, spec):
 
 
 def daily(df, v0_ranks, spec, k):
-    critical = df[spec["label"]] == "CRITICAL"
-    return pd.DataFrame({
-        "day": df["day"], "cves": 1, "critical": critical,
-        "v0": critical & (v0_ranks <= k), "served": critical & (df["rank"] <= k),
-    }).groupby("day").sum()
+    """Per day: CVE count, then total, v0-captured and served-captured for Critical and HC."""
+    columns = {"day": df["day"], "cves": 1}
+    for name, classes in [("crit", ["CRITICAL"]), ("hc", ["HIGH", "CRITICAL"])]:
+        target = df[spec["label"]].isin(classes)
+        columns[name] = target
+        columns[f"{name}_v0"] = target & (v0_ranks <= k)
+        columns[f"{name}_served"] = target & (df["rank"] <= k)
+    return pd.DataFrame(columns).groupby("day").sum()
+
+
+def _rate(captured, total):
+    return _fmt(captured / total if total else None)
 
 
 def report(df, spec, cfg):
@@ -87,9 +95,12 @@ def report(df, spec, cfg):
     lines += ["## Targets", "", "| Target | Required | Served | Met |", "|---|---|---|---|"]
     lines += [f"| {name} | {need:.2f} | {got:.3f} | {'yes' if got >= need else 'no'} |"
               for name, got, need in checks]
-    lines += ["", "## Critical CVEs captured per day", "",
-              "| Day | CVEs | Critical | v0 | Served |", "|---|---|---|---|---|"]
-    lines += [f"| {r.Index} | {r.cves} | {r.critical} | {r.v0} | {r.served} |" for r in days.itertuples()]
+    lines += ["", "## Capture@K per day", "",
+              "n/a means the day has no CVE of that severity.", "",
+              "| Day | CVEs | Critical | Critical v0 | Critical served | HC | HC v0 | HC served |",
+              "|---|---|---|---|---|---|---|---|"]
+    lines += [f"| {r.Index} | {r.cves} | {r.crit} | {_rate(r.crit_v0, r.crit)} | {_rate(r.crit_served, r.crit)} "
+              f"| {r.hc} | {_rate(r.hc_v0, r.hc)} | {_rate(r.hc_served, r.hc)} |" for r in days.itertuples()]
     return "\n".join(lines) + "\n"
 
 

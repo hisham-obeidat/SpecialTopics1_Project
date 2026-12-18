@@ -9,17 +9,18 @@ import mlflow.sklearn
 import numpy as np
 import pandas as pd
 from fastapi import FastAPI, HTTPException, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
 
 from cve_triage import storage
 from cve_triage.config import feature_columns, load_config, load_features
-from cve_triage.ranking import never_wait_cwes, rank_day
+from cve_triage.ranking import CWE_COLUMN, never_wait_cwes, rank_day
 from cve_triage.train import predict_proba
 
 log = logging.getLogger(__name__)
 cfg = load_config()
 spec = load_features()
-allowed = {spec["id"], spec["time"], "cwe_ids", *feature_columns(spec)}
+ID, TIME, TEXT = spec["id"], spec["time"], spec["features"]["text"][0]
+allowed = {ID, TIME, CWE_COLUMN, *feature_columns(spec)}
 
 
 def load_production():
@@ -50,6 +51,15 @@ class RankRequest(BaseModel):
     capacity: int = cfg["capacity"]["k_per_day"]
     cves: list[dict]
 
+    @field_validator("capacity", mode="before")
+    @classmethod
+    def default_bad_capacity(cls, value):
+        """Only day, cves and the CVE ID may cause a 422, so a bad capacity uses config.yaml."""
+        try:
+            return max(int(value), 0)
+        except (TypeError, ValueError, OverflowError):
+            return cfg["capacity"]["k_per_day"]
+
 
 @app.get("/health")
 def health(request: Request):
@@ -58,25 +68,30 @@ def health(request: Request):
 
 
 def partition(records):
-    valid, invalid = [], []
+    """Split records into valid rows and invalid (time, ID) pairs, each ID once.
+    If an ID is repeated, prefer a valid record, then a never-wait one, then the first."""
+    valid, invalid = {}, {}
     for record in records:
-        cid = record.get("cve_id")
+        cid = record.get(ID)
         if cid is None or cid == "":
-            raise HTTPException(status_code=422, detail="Missing cve_id")
-        description = record.get("description")
-        raw = record.get("published_at")
+            raise HTTPException(status_code=422, detail=f"Missing {ID}")
+        description = record.get(TEXT)
+        raw = record.get(TIME)
         time = pd.to_datetime(raw, utc=True, errors="coerce") if isinstance(raw, str) else pd.NaT
         if (not isinstance(cid, str) or not re.fullmatch(r"CVE-[0-9]{4}-[0-9]{4,}", cid)
                 or not isinstance(description, str) or not description.strip() or pd.isna(time)):
-            invalid.append((time, cid))
+            invalid.setdefault(str(cid), (time, cid))
             continue
         row = {key: value for key, value in record.items() if key in allowed}
-        row["published_at"] = time
-        row.setdefault("cwe_ids", "")
-        valid.append(row)
+        row[TIME] = time
+        row.setdefault(CWE_COLUMN, "")
+        kept = valid.get(cid)
+        if kept is None or (never_wait_cwes(row[CWE_COLUMN]) and not never_wait_cwes(kept[CWE_COLUMN])):
+            valid[cid] = row
 
-    invalid.sort(key=lambda pair: (pd.isna(pair[0]), pair[0], str(pair[1])))
-    return pd.DataFrame(valid), invalid
+    broken = [pair for key, pair in invalid.items() if key not in valid]
+    broken.sort(key=lambda pair: (pd.isna(pair[0]), pair[0], str(pair[1])))
+    return pd.DataFrame(list(valid.values())), broken
 
 
 def order_valid(day, model):
@@ -101,19 +116,19 @@ def rank(payload: RankRequest, request: Request):
     urgent, regular = [], []
     if not day.empty:
         ranked, fallback = order_valid(day, state.model)
-        rules = {row.cve_id: never_wait_cwes(row.cwe_ids) for row in day.itertuples()}
-        for row in ranked.itertuples():
-            reasons = [f"never-wait {cwe}" for cwe in rules[row.cve_id][:3]]
+        rules = {cid: never_wait_cwes(cwes) for cid, cwes in zip(day[ID], day[CWE_COLUMN])}
+        for cid, score in zip(ranked[ID], ranked["score"]):
+            reasons = [f"never-wait {cwe}" for cwe in rules[cid][:3]]
             group = urgent if reasons else regular
-            group.append({"cve_id": row.cve_id, "score": None if fallback else row.score,
+            group.append({ID: cid, "score": None if fallback else score,
                           "reasons": reasons or ["publication order" if fallback else "critical probability"]})
 
-    broken = [{"cve_id": cid, "score": None, "reasons": ["invalid record"]} for _, cid in invalid]
+    broken = [{ID: cid, "score": None, "reasons": ["invalid record"]} for _, cid in invalid]
     ranking = urgent + broken + regular
     for position, item in enumerate(ranking, 1):
         item.update(rank=position, within_capacity=position <= payload.capacity)
     result = {"day": payload.day, "model_version": "v0" if fallback else state.version,
             "fallback": fallback, "ranking": ranking}
     if state.persist:
-        storage.save_ranking(result)
+        storage.save_ranking(result, ID)
     return result

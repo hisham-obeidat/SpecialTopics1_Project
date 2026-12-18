@@ -12,3 +12,5 @@ artifacts/val_reports/
 .env
 **/__pycache__/
 *.egg-info/
+artifacts/*.npz
+artifacts/transformer.joblib

@@ -3,7 +3,7 @@ import pytest
 
 from cve_triage.metrics import day_key
 from cve_triage.ranking import rank_v0
-from cve_triage.served import join_served, report
+from evaluate_served import join_served, report
 
 
 def stored(labels, spec):
@@ -17,6 +17,12 @@ def test_report_matches_v0_when_v0_was_served(sample, spec, cfg):
     assert len(overall) == 2
     assert all(v0 == served for v0, served in overall)
     assert "Fallback days: 0" in text
+    daily = text.split("## Capture@K per day")[1]
+    assert daily.count("\n| 20") == labels_days(sample, spec)
+
+
+def labels_days(labels, spec):
+    return day_key(labels, spec).nunique()
 
 
 def test_join_rejects_missing_ranking(sample, spec):

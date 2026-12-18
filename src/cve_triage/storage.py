@@ -17,11 +17,11 @@ def initialize():
         """)
 
 
-def save_ranking(result):
+def save_ranking(result, id_col):
     # CURRENT_TIMESTAMP is shared by all rows in this transaction.
     with psycopg.connect(connect_timeout=5) as conn, conn.cursor() as cur:
         cur.executemany("""
             INSERT INTO ranked_cves (day, cve_id, rank, score, model_version, fallback)
             VALUES (%s, %s, %s, %s, %s, %s)
-        """, [(result["day"], str(item["cve_id"]), item["rank"], item["score"],
+        """, [(result["day"], str(item[id_col]), item["rank"], item["score"],
                result["model_version"], result["fallback"]) for item in result["ranking"]])
