@@ -107,3 +107,20 @@ def test_prediction_failure_and_input_filter(client, payload, monkeypatch):
 def test_required_fields(client, payload):
     for body in [{"day": payload["day"]}, {"cves": []}, dict(payload, cves=[{}])]:
         assert client.post("/rank", json=body).status_code == 422
+
+
+@pytest.mark.parametrize("fallback", [True, False])
+def test_persist_response(monkeypatch, trained, payload, fallback):
+    events = []
+    monkeypatch.setenv("PGHOST", "db")
+    monkeypatch.setattr(api.storage, "initialize", lambda: events.append("init"))
+    monkeypatch.setattr(api.storage, "save_ranking", events.append)
+    model = (None, "v0") if fallback else (trained, "cve-triage-7")
+    monkeypatch.setattr(api, "load_production", lambda: model)
+    with TestClient(api.app) as service:
+        assert service.post("/rank", json={}).status_code == 422
+        result = service.post("/rank", json=payload).json()
+    init, saved = events
+    assert init == "init"
+    assert saved["fallback"] is fallback
+    assert dict(saved, day=str(saved["day"])) == result

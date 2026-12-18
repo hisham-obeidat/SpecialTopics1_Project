@@ -8,3 +8,7 @@ tests/
 .git/
 artifacts/*.pkl
 artifacts/val_reports/
+
+.env
+**/__pycache__/
+*.egg-info/

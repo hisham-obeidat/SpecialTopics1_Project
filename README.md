@@ -63,3 +63,49 @@ On Windows PowerShell, use `${PWD}` instead of `$(pwd)`. In Git Bash, prefix the
 | HC-capture@K | 0.309 | 0.413 |
 
 The model uses `C = 1.0`, chosen on the validation set. The targets in `config.yaml` were set from the validation set; see `docs/model_card.md`.
+
+## Phase 2 service
+
+Install the project as above. Copy `.env.example` to `.env` and fill in all three
+values with a database name, a username and a new random password before first
+startup. Keep this file private. PostgreSQL uses these values when creating
+its volume. The API and MLflow ports are bound to the local machine.
+
+```bash
+docker compose up -d --build
+docker compose ps
+curl --retry 10 --retry-all-errors --retry-delay 2 -fsS http://127.0.0.1:8000/health
+```
+
+On a new volume the API uses v0 until a model is published. From the project
+root, with the virtual environment active and the course history under `data/`,
+run the pipeline against the Compose registry. Registration assigns the
+production alias to the new version. The API resolves it once at startup.
+
+```bash
+MLFLOW_TRACKING_URI=http://127.0.0.1:5000 python -m cve_triage.pipeline --register
+docker compose restart api
+curl --retry 10 --retry-all-errors --retry-delay 2 -fsS http://127.0.0.1:8000/health
+curl -fsS http://127.0.0.1:8000/rank -H 'Content-Type: application/json' \
+  -d '{"day":"2026-01-01","capacity":40,"cves":[{"cve_id":"CVE-2026-1234","description":"Example record","published_at":"2026-01-01T09:00:00Z","cwe_ids":"CWE-502"}]}'
+```
+
+Confirm health shows `ok` and the intended version before replay. Each POST
+writes a new ranking in one transaction, including fallback responses. Rows
+from the same request share a PostgreSQL transaction timestamp. Running the
+API outside Compose without `PGHOST` disables database writes.
+
+```bash
+python replay.py --folder data/replay_days
+docker compose exec db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT day, COUNT(*) FROM ranked_cves GROUP BY day ORDER BY day"'
+```
+
+To test fallback, run `docker compose stop mlflow` and `docker compose restart api`.
+Check health for `fallback` and `v0`. Restore with `docker compose up -d --wait mlflow`
+and `docker compose restart api`. Use `docker compose down` to stop the stack
+while retaining both volumes. The default Dockerfile target still builds the
+Phase 1 batch image.
+
+If a Linux cloud proxy requires the host CA bundle for pip downloads, use
+`docker compose -f compose.yaml -f compose.host-ca.yaml up -d --build`.
+This mounts the host's trusted CA bundle only for build steps.

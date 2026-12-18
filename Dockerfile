@@ -1,16 +1,16 @@
-# ---- stage 1: build the wheel ----
-FROM python:3.11-slim AS build
-WORKDIR /src
-COPY pyproject.toml ./
-COPY src ./src
-RUN pip install --no-cache-dir build==1.2.2 && python -m build --wheel --outdir /dist
-
-# ---- stage 2: runtime image with the model inside ----
-FROM python:3.11-slim
+FROM python:3.12-slim AS dependencies
 WORKDIR /app
-COPY --from=build /dist/*.whl /tmp/
-RUN pip install --no-cache-dir /tmp/*.whl && rm /tmp/*.whl
-COPY features.yaml /app/features.yaml
+COPY pyproject.toml .
+RUN --mount=type=secret,id=ca,target=/etc/ssl/certs/ca-certificates.crt python -c "import tomllib; print(*tomllib.load(open('pyproject.toml','rb'))['project']['dependencies'], sep=chr(10))" > /tmp/requirements.txt && \
+    pip install --no-cache-dir -r /tmp/requirements.txt
+
+FROM dependencies AS service
+COPY src ./src
+RUN --mount=type=secret,id=ca,target=/etc/ssl/certs/ca-certificates.crt pip install --no-cache-dir --no-deps .
+COPY features.yaml config.yaml ./
+CMD ["python", "-m", "uvicorn", "cve_triage.api:app", "--host", "0.0.0.0", "--port", "8000"]
+
+FROM service AS batch
 COPY artifacts/model.joblib /app/model/model.joblib
 
 ARG MODEL_VERSION=cve-triage-1

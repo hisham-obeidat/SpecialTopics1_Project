@@ -11,6 +11,7 @@ import pandas as pd
 from fastapi import FastAPI, HTTPException, Request
 from pydantic import BaseModel
 
+from cve_triage import storage
 from cve_triage.config import feature_columns, load_config, load_features
 from cve_triage.ranking import never_wait_cwes, rank_day
 from cve_triage.train import predict_proba
@@ -31,6 +32,9 @@ def load_production():
 
 @asynccontextmanager
 async def lifespan(app):
+    app.state.persist = bool(os.getenv("PGHOST"))
+    if app.state.persist:
+        storage.initialize()
     try:
         app.state.model, app.state.version = load_production()
     except Exception:
@@ -110,5 +114,8 @@ def rank(payload: RankRequest, request: Request):
     ranking = urgent + broken + regular
     for position, item in enumerate(ranking, 1):
         item.update(rank=position, within_capacity=position <= payload.capacity)
-    return {"day": payload.day, "model_version": "v0" if fallback else state.version,
+    result = {"day": payload.day, "model_version": "v0" if fallback else state.version,
             "fallback": fallback, "ranking": ranking}
+    if state.persist:
+        storage.save_ranking(result)
+    return result
