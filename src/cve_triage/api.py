@@ -26,7 +26,6 @@ def load_production():
     mlflow.set_tracking_uri(os.getenv("MLFLOW_TRACKING_URI", cfg["mlflow"]["tracking_uri"]))
     name = cfg["model"]["name"]
     version = mlflow.MlflowClient().get_model_version_by_alias(name, "production").version
-    # Pin the resolved version so an alias change cannot mislabel predictions.
     return mlflow.sklearn.load_model(f"models:/{name}/{version}"), f"{name}-{version}"
 
 
@@ -76,7 +75,6 @@ def partition(records):
         row.setdefault("cwe_ids", "")
         valid.append(row)
 
-    # Unknown publication times go last within the invalid group.
     invalid.sort(key=lambda pair: (pd.isna(pair[0]), pair[0], str(pair[1])))
     return pd.DataFrame(valid), invalid
 
