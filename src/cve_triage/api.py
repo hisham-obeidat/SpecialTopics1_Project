@@ -1,106 +1,114 @@
+"""Serve one day's triage results using the model resolved at startup."""
+import logging
 import os
 import re
-import mlflow
-import mlflow.sklearn
-import pandas as pd
-
+from contextlib import asynccontextmanager
 from datetime import date
-from fastapi import FastAPI, HTTPException
+
+import mlflow.sklearn
+import numpy as np
+import pandas as pd
+from fastapi import FastAPI, HTTPException, Request
 from pydantic import BaseModel
 
-from cve_triage.config import load_config, load_features
+from cve_triage.config import feature_columns, load_config, load_features
+from cve_triage.ranking import never_wait_cwes, rank_day
 from cve_triage.train import predict_proba
-from cve_triage.ranking import (
-    rank_day,
-    rank_v0,
-    never_wait_cwes,
-    is_never_wait
-)
 
-app = FastAPI(title="CVE Triage Assistant")
-
+log = logging.getLogger(__name__)
 cfg = load_config()
 spec = load_features()
+allowed = {spec["id"], spec["time"], "cwe_ids", *feature_columns(spec)}
 
-mlflow.set_tracking_uri(
-    os.getenv("MLFLOW_TRACKING_URI", cfg["mlflow"]["tracking_uri"])
-)
 
-MODEL_URI = f"models:/{cfg['model']['name']}@production"
+def load_production():
+    mlflow.set_tracking_uri(os.getenv("MLFLOW_TRACKING_URI", cfg["mlflow"]["tracking_uri"]))
+    name = cfg["model"]["name"]
+    version = mlflow.MlflowClient().get_model_version_by_alias(name, "production").version
+    # Pin the resolved version so an alias change cannot mislabel predictions.
+    return mlflow.sklearn.load_model(f"models:/{name}/{version}"), f"{name}-{version}"
+
+
+@asynccontextmanager
+async def lifespan(app):
+    try:
+        app.state.model, app.state.version = load_production()
+    except Exception:
+        log.warning("Production model unavailable, using v0", exc_info=True)
+        app.state.model, app.state.version = None, "v0"
+    yield
+
+
+app = FastAPI(title="CVE Triage Assistant", lifespan=lifespan)
+
+
 class RankRequest(BaseModel):
     day: date
     capacity: int = cfg["capacity"]["k_per_day"]
     cves: list[dict]
 
-def get_model():
-    try:
-        return mlflow.sklearn.load_model(MODEL_URI)
-    except Exception:
-        return None
-
 
 @app.get("/health")
-def health():
-    model = get_model()
+def health(request: Request):
+    state = request.app.state
+    return {"status": "fallback" if state.model is None else "ok", "model_version": state.version}
 
-    if model is None:
-        return {
-            "status": "fallback",
-            "model_version": "v0"
-        }
 
-    return {
-        "status": "ok",
-        "model_version": "production"
-    }
-    
-def is_invalid_record(cve):
-    cve_id = cve.get("cve_id")
-    description = cve.get("description")
-    published_at = cve.get("published_at")
+def partition(records):
+    valid, invalid = [], []
+    for record in records:
+        cid = record.get("cve_id")
+        if cid is None or cid == "":
+            raise HTTPException(status_code=422, detail="Missing cve_id")
+        description = record.get("description")
+        raw = record.get("published_at")
+        time = pd.to_datetime(raw, utc=True, errors="coerce") if isinstance(raw, str) else pd.NaT
+        if (not isinstance(cid, str) or not re.fullmatch(r"CVE-[0-9]{4}-[0-9]{4,}", cid)
+                or not isinstance(description, str) or not description.strip() or pd.isna(time)):
+            invalid.append((time, cid))
+            continue
+        row = {key: value for key, value in record.items() if key in allowed}
+        row["published_at"] = time
+        row.setdefault("cwe_ids", "")
+        valid.append(row)
 
-    if not isinstance(cve_id, str):
-        return True
+    # Unknown publication times go last within the invalid group.
+    invalid.sort(key=lambda pair: (pd.isna(pair[0]), pair[0], str(pair[1])))
+    return pd.DataFrame(valid), invalid
 
-    if not re.fullmatch(r"CVE-\d{4}-\d{4,}", cve_id):
-        return True
 
-    if not isinstance(description, str) or not description.strip():
-        return True
-    
-    if not isinstance(published_at, str):
-        return True
-
-    if pd.isna(pd.to_datetime(
-        published_at, errors="coerce", utc=True
-    )):
-        return True
-
-    return False
+def order_valid(day, model):
+    if model is not None:
+        try:
+            critical, high = predict_proba(model, day)
+            if not (np.isfinite(critical).all() and np.isfinite(high).all()):
+                raise ValueError("Non-finite model scores")
+            return rank_day(day, critical, high, spec), False
+        except Exception:
+            log.warning("Prediction failed, using v0 for this request", exc_info=True)
+    # Tied probabilities preserve never-wait priority and use v0's time/ID order.
+    zeros = np.zeros(len(day))
+    return rank_day(day, zeros, zeros, spec), True
 
 
 @app.post("/rank")
-def rank(request: RankRequest):
+def rank(payload: RankRequest, request: Request):
+    state = request.app.state
+    day, invalid = partition(payload.cves)
+    fallback = state.model is None
+    urgent, regular = [], []
+    if not day.empty:
+        ranked, fallback = order_valid(day, state.model)
+        rules = {row.cve_id: never_wait_cwes(row.cwe_ids) for row in day.itertuples()}
+        for row in ranked.itertuples():
+            reasons = [f"never-wait {cwe}" for cwe in rules[row.cve_id][:3]]
+            group = urgent if reasons else regular
+            group.append({"cve_id": row.cve_id, "score": None if fallback else row.score,
+                          "reasons": reasons or ["publication order" if fallback else "critical probability"]})
 
-    valid_records = []
-    invalid_records = []
-
-    for cve in request.cves:
-
-        if not cve.get("cve_id"):
-            raise HTTPException(
-                status_code=422,
-                detail="Missing cve_id"
-            )
-
-        if is_invalid_record(cve):
-            invalid_records.append(cve)
-        else:
-            valid_records.append(cve)
-
-    return {
-        "day": request.day,
-        "capacity": request.capacity,
-        "valid_records": valid_records,
-        "invalid_records": invalid_records
-    }
+    broken = [{"cve_id": cid, "score": None, "reasons": ["invalid record"]} for _, cid in invalid]
+    ranking = urgent + broken + regular
+    for position, item in enumerate(ranking, 1):
+        item.update(rank=position, within_capacity=position <= payload.capacity)
+    return {"day": payload.day, "model_version": "v0" if fallback else state.version,
+            "fallback": fallback, "ranking": ranking}
