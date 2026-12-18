@@ -1,62 +1,60 @@
-\# Model card: CVE Triage Assistant (cve-triage, version 2)
+# Model card: CVE Triage Assistant
 
+**Model:** `cve-triage`, served from the MLflow `production` alias (replay version: `cve-triage-1`)
 
+## Intended use
 
-\*\*Intended use.\*\* Orders each day's new CVEs so Haris Security's analysts review the most severe first, within a capacity of K = 40 per day. The score is the model's probability that a CVE is Critical. It is an estimate for prioritization only. It is \*\*not\*\* a CVSS score and must not replace one. The model never hides or closes a CVE. CVEs with a never-wait weakness (CWE-78, 94, 287, 306, 502) always come first.
+Orders each day's new CVEs so Haris Security's analysts review the most severe first, within a capacity of K = 40 per day. The score is the estimated probability that a CVE is Critical. It is **not** a CVSS score and must not replace one. The system never hides or closes a CVE; analysts make the final decision.
 
+## Model
 
+Four-class logistic regression (LOW, MEDIUM, HIGH, CRITICAL) with C = 1.0 and balanced class weights. No LLMs or pretrained embeddings.
 
-\*\*Model.\*\* TF-IDF (words and word pairs) on the description, plus one-hot encodings of assigner, assigner group, vendor, product and CWE IDs, and log-scaled counts of affected products and references. These go into a 4-class logistic regression (C = 1.0, balanced class weights). No LLMs and no pretrained embeddings are used. Only columns known at publication time are features (see `features.yaml`).
+- **Text:** TF-IDF of the description (words and word pairs)
+- **Categorical:** assigner, assigner group, vendor, product, CWE IDs
+- **Numeric:** number of affected products and references (log-scaled)
 
+Only information known at publication is used. `features.yaml` lists the excluded columns and why.
 
+## Data
 
-\*\*Data windows\*\* (split by time, never shuffled):
+Public CVE List (CVEProject/cvelistV5). Severity labels come from CVSS v3 scores given by the publisher (CNA) or CISA. Splits are by time, never shuffled.
 
-\- Training: 2024-01-01 to 2025-08-31 (63,906 CVEs)
+| Split | Period | CVEs |
+|---|---|---:|
+| Training | Jan 2024 – Aug 2025 | 63,906 |
+| Validation (used to choose C) | Sep – Oct 2025 | 6,750 |
+| Test | Nov – Dec 2025 | 6,726 |
+| Replay through the API | Jan – Mar 2026 | 12,213 |
 
-\- Validation: 2025-09-01 to 2025-10-31 (6,750 CVEs). Used to choose C, from 0.3, 1.0 and 3.0.
+## Ranking rules
 
-\- Test: 2025-11-01 to 2025-12-31 (6,726 CVEs after removing 49 whose description duplicates a training CVE). Used once, for the final numbers.
+1. CVEs with a never-wait weakness (CWE-78, 94, 287, 306, 502) come first.
+2. Invalid records come next, without a score, so they are not lost.
+3. All other CVEs follow, ordered by P(Critical), then P(High).
 
+If the model is unavailable, rules 1 and 2 still apply and the rest are ordered by publication time, without scores.
 
+## Performance
 
-\*\*Labels.\*\* `severity` comes from the CVSS v3 score given by the publisher (CNA) or by CISA. All of the data comes from the public CVE List (CVEProject/cvelistV5).
+Share of all Critical CVEs placed in the daily top 40 (Critical-capture@40):
 
+| Data | v0 (publication order) | Model |
+|---|---:|---:|
+| Test | 0.419 | 0.750 |
+| Replay | 0.343 | 0.641 |
 
+Full results: [offline evaluation](../reports/eval_report.md), [served evaluation](../reports/served_report.md).
 
-\*\*Results on the test set\*\* (K = 40, 61 days, 16 of which have 40 CVEs or fewer):
+## Limitations
 
+- Critical-capture on the replay (0.641) is below the 0.70 target.
+- Training data holds only scored CVEs; unscored ones may look different.
+- Labels reflect publishers' scoring habits, which differ and may change.
+- Unusual wording, missing details or unseen products can reduce accuracy.
+- The model doesn't know about active exploitation or which products the organization uses.
+- Never-wait CVEs can use up much of the daily capacity.
 
+## Maintenance
 
-| Metric | v0 (publication order) | Model |
-
-|---|---|---|
-
-| Critical-capture@K, overall | 0.419 | 0.750 |
-
-| Critical-capture@K, top10 publishers | 0.551 | 0.745 |
-
-| Critical-capture@K, other publishers | 0.133 | 0.763 |
-
-| HC-capture@K, overall | 0.309 | 0.413 |
-
-| Recall of the Critical class | | 0.645 |
-
-
-
-All targets in `config.yaml` are met.
-
-
-
-\*\*Known limitations.\*\*
-
-\- The history holds only CVEs that received a score. CVEs that are never scored may look different.
-
-\- Since April 2026, NIST scores far fewer CVEs, so future labels come mostly from publishers. Their scoring habits differ, and the model learns them.
-
-\- The text model can be fooled by unusual wording, and it doesn't see exploit information.
-
-\- The "other" assigner group is small and mixed, so its results vary more from month to month.
-
-\- On days with 40 CVEs or fewer, every CVE is captured, which inflates capture rates.
-
+Monitor capture rates (overall and by assigner group), fallback frequency and invalid records. If performance drops, retrain on newer data and evaluate before moving the `production` alias.
