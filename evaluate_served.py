@@ -84,17 +84,19 @@ def report(df, spec, cfg):
 
     crit, hc = served["critical_capture_at_k"], served["hc_capture_at_k"]
     groups = [x for by in crit if by.startswith("by_") for x in crit[by].values() if x is not None]
+    baseline = v0["critical_capture_at_k"]["overall"]
+    gain = crit["overall"] - baseline if crit["overall"] is not None and baseline is not None else None
     checks = [
         ("Critical-capture@K, overall", crit["overall"], targets["critical_capture_at_k"]["overall"]),
-        ("Critical-capture@K, lowest group", min(groups),
+        ("Critical-capture@K, lowest group", min(groups, default=None),
          targets["critical_capture_at_k"]["min_per_assigner_group"]),
         ("HC-capture@K, overall", hc["overall"], targets["hc_capture_at_k"]["overall"]),
-        ("Critical-capture@K, gain over v0", crit["overall"] - v0["critical_capture_at_k"]["overall"],
-         targets["beat_v0_by"]),
+        ("Critical-capture@K, gain over v0", gain, targets["beat_v0_by"]),
     ]
     lines += ["## Targets", "", "| Target | Required | Served | Met |", "|---|---|---|---|"]
-    lines += [f"| {name} | {need:.2f} | {got:.3f} | {'yes' if got >= need else 'no'} |"
-              for name, got, need in checks]
+    for name, got, need in checks:
+        met = "n/a" if got is None else ("yes" if got >= need else "no")
+        lines.append(f"| {name} | {need:.2f} | {_fmt(got)} | {met} |")
     lines += ["", "## Capture@K per day", "",
               "n/a means the day has no CVE of that severity.", "",
               "| Day | CVEs | Critical | Critical v0 | Critical served | HC | HC v0 | HC served |",
