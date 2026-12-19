@@ -36,8 +36,14 @@ def replay(folder, url):
             if response.status_code != 200:
                 raise SystemExit(f"{day} /rank returned HTTP {response.status_code}: {response.text[:300]}")
             result = response.json()
-            if result["day"] != day or len(result["ranking"]) != len(records):
-                raise SystemExit(f"{day} unexpected response day or ranking count")
+            if result["day"] != day:
+                raise SystemExit(f"{day} unexpected response day")
+            # The service ranks each distinct ID once, even for repeated input rows.
+            id_col = spec["id"]
+            expected = {row[id_col] for row in records}
+            ranked = [row.get(id_col) for row in result["ranking"]]
+            if len(ranked) != len(expected) or set(ranked) != expected:
+                raise SystemExit(f"{day} unexpected ranking IDs: expected one rank per distinct {id_col}")
             yield day, records, result
 
 
@@ -46,8 +52,8 @@ def main():
     parser.add_argument("--folder", type=Path, default=Path("data/replay_days"))
     parser.add_argument("--url", default="http://127.0.0.1:8000")
     args = parser.parse_args()
-    for day, records, result in replay(args.folder, args.url):
-        print(day, len(records), result["model_version"], f"fallback={result['fallback']}", flush=True)
+    for day, _, result in replay(args.folder, args.url):
+        print(day, len(result["ranking"]), result["model_version"], f"fallback={result['fallback']}", flush=True)
 
 
 if __name__ == "__main__":
