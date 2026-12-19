@@ -1,8 +1,10 @@
 # Phase 2 evidence
 
-Recorded on 18 December 2026. Command results are copied as text.
+Text results were recorded on 18 December 2026 and the terminal screenshots on 19 December 2026.
 
 ## `docker compose ps`
+
+![docker compose ps](images/phase2-compose-ps.png)
 
 ```text
 NAME                              IMAGE                           SERVICE   STATUS                    PORTS
@@ -17,7 +19,11 @@ specialtopics1_project-mlflow-1   specialtopics1_project-mlflow   mlflow    Up 2
 
 ## A `/rank` call
 
-All 142 CVEs of 2026-03-04 were sent with capacity 40. The call returned status 200; the first two and the last CVE are shown. The complete order is identical to the ranking stored in `ranked_cves` for that day.
+The screenshot shows a small example day with three made-up CVEs and capacity 2. Its rows were deleted from `ranked_cves` afterwards.
+
+![A /rank call](images/phase2-rank.png)
+
+We also sent a full replay day. All 142 CVEs of 2026-03-04 were sent with capacity 40. The call returned status 200; the first two and the last CVE are shown. The complete order is identical to the ranking stored in `ranked_cves` for that day.
 
 ```json
 {"day": "2026-03-04", "model_version": "cve-triage-1", "fallback": false,
@@ -30,7 +36,11 @@ All 142 CVEs of 2026-03-04 were sent with capacity 40. The call returned status 
 
 ## A fallback response
 
-The same day was sent to a service container whose MLflow address does not exist. `GET /health` returned `{"status":"fallback","model_version":"v0"}`, and `/rank` returned status 200:
+We stopped `mlflow`, restarted `api` and sent the same example day. Its rows were deleted afterwards.
+
+![A fallback response](images/phase2-fallback.png)
+
+The full day 2026-03-04 was also sent to a service container whose MLflow address does not exist. `GET /health` returned `{"status":"fallback","model_version":"v0"}`, and `/rank` returned status 200:
 
 ```json
 {"day": "2026-03-04", "model_version": "v0", "fallback": true,
@@ -41,7 +51,7 @@ The same day was sent to a service container whose MLflow address does not exist
   {"cve_id": "CVE-2025-41257", "score": null, "reasons": ["publication order"], "rank": 142, "within_capacity": false}]}
 ```
 
-These two calls used containers without a database connection, so the final replay was not changed.
+The two calls for 2026-03-04 used containers without a database connection, so the final replay was not changed.
 
 ## Consistency check
 
@@ -49,7 +59,9 @@ These two calls used containers without a database connection, so the final repl
 
 ## `SELECT day, COUNT(*) FROM ranked_cves GROUP BY day;`
 
-Sorted by day.
+Sorted by day. The screenshot shows the end of the result; the full result is below.
+
+![SQL result](images/phase2-sql.png)
 
 ```text
     day     | count 
