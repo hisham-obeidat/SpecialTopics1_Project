@@ -28,3 +28,25 @@ def labels_days(labels, spec):
 def test_join_rejects_missing_ranking(sample, spec):
     with pytest.raises(SystemExit, match="1 CVEs do not match"):
         join_served(sample, stored(sample, spec).iloc[1:], spec)
+
+
+@pytest.mark.parametrize("severity, expected_hc", [("HIGH", "1.000 | yes"), ("LOW", "n/a | n/a")])
+def test_targets_without_critical_cves(sample, spec, cfg, severity, expected_hc):
+    labels = sample.head(1).assign(**{spec["label"]: severity})
+    text = report(join_served(labels, stored(labels, spec), spec), spec, cfg)
+    targets = text.split("## Targets")[1].split("## Capture@K per day")[0]
+    critical = [line for line in targets.splitlines() if line.startswith("| Critical-capture")]
+    assert len(critical) == 3
+    assert all(line.endswith("| n/a | n/a |") for line in critical)
+    hc = next(line for line in targets.splitlines() if line.startswith("| HC-capture"))
+    assert hc.endswith(f"| {expected_hc} |")
+
+
+def test_no_groups_keeps_overall_targets(sample, spec, cfg):
+    spec = dict(spec, groups=[])
+    labels = sample.head(1).assign(**{spec["label"]: "CRITICAL"})
+    text = report(join_served(labels, stored(labels, spec), spec), spec, cfg)
+    rows = [line for line in text.splitlines() if line.startswith("| Critical-capture@K,")]
+    assert rows[0].endswith("| 1.000 | yes |")
+    assert rows[1].endswith("| n/a | n/a |")
+    assert rows[2].endswith("| 0.000 | no |")
